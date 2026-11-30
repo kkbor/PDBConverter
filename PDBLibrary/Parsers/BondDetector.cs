@@ -45,7 +45,169 @@ namespace PDBLibrary.Parsers
         // Atomy, ktore typowo koordynuja jony metali (tlen, azot, siarka, chlor)
         private static readonly HashSet<string> CoordinatingElements =
             new(StringComparer.OrdinalIgnoreCase) { "O", "N", "S", "CL" };
+        private static readonly (string A, string B)[] BackboneBonds =
+            {
+                ("N", "CA"),
+                ("CA", "C"),
+                ("C", "O"),
+                ("C", "OXT")
+            };
 
+        private static readonly Dictionary<string, (string A, string B)[]>
+            SideChainBonds = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["GLY"] = Array.Empty<(string, string)>(),
+
+                ["ALA"] = new[] {
+            ("CA", "CB")
+                },
+
+                    ["VAL"] = new[] {
+            ("CA", "CB"),
+            ("CB", "CG1"),
+            ("CB", "CG2")
+                },
+
+                    ["LEU"] = new[] {
+            ("CA", "CB"),
+            ("CB", "CG"),
+            ("CG", "CD1"),
+            ("CG", "CD2")
+                },
+
+                    ["ILE"] = new[] {
+            ("CA", "CB"),
+            ("CB", "CG1"),
+            ("CB", "CG2"),
+            ("CG1", "CD1")
+                },
+
+                    ["SER"] = new[] {
+            ("CA", "CB"),
+            ("CB", "OG")
+                },
+
+                    ["THR"] = new[] {
+            ("CA", "CB"),
+            ("CB", "OG1"),
+            ("CB", "CG2")
+                },
+
+                    ["CYS"] = new[] {
+            ("CA", "CB"),
+            ("CB", "SG")
+                },
+
+                    ["MET"] = new[] {
+            ("CA", "CB"),
+            ("CB", "CG"),
+            ("CG", "SD"),
+            ("SD", "CE")
+                },
+
+                    ["ASP"] = new[] {
+            ("CA", "CB"),
+            ("CB", "CG"),
+            ("CG", "OD1"),
+            ("CG", "OD2")
+                },
+
+                    ["GLU"] = new[] {
+            ("CA", "CB"),
+            ("CB", "CG"),
+            ("CG", "CD"),
+            ("CD", "OE1"),
+            ("CD", "OE2")
+                },
+
+                    ["ASN"] = new[] {
+            ("CA", "CB"),
+            ("CB", "CG"),
+            ("CG", "OD1"),
+            ("CG", "ND2")
+                },
+
+                    ["GLN"] = new[] {
+            ("CA", "CB"),
+            ("CB", "CG"),
+            ("CG", "CD"),
+            ("CD", "OE1"),
+            ("CD", "NE2")
+                },
+
+                    ["LYS"] = new[] {
+            ("CA", "CB"),
+            ("CB", "CG"),
+            ("CG", "CD"),
+            ("CD", "CE"),
+            ("CE", "NZ")
+                },
+
+                    ["ARG"] = new[] {
+            ("CA", "CB"),
+            ("CB", "CG"),
+            ("CG", "CD"),
+            ("CD", "NE"),
+            ("NE", "CZ"),
+            ("CZ", "NH1"),
+            ("CZ", "NH2")
+                },
+
+                    ["PRO"] = new[] {
+            ("CA", "CB"),
+            ("CB", "CG"),
+            ("CG", "CD"),
+            ("CD", "N")
+                },
+
+                    ["HIS"] = new[] {
+            ("CA", "CB"),
+            ("CB", "CG"),
+            ("CG", "ND1"),
+            ("ND1", "CE1"),
+            ("CE1", "NE2"),
+            ("NE2", "CD2"),
+            ("CD2", "CG")
+                },
+
+                    ["PHE"] = new[] {
+            ("CA", "CB"),
+            ("CB", "CG"),
+            ("CG", "CD1"),
+            ("CG", "CD2"),
+            ("CD1", "CE1"),
+            ("CD2", "CE2"),
+            ("CE1", "CZ"),
+            ("CE2", "CZ")
+                },
+
+                    ["TYR"] = new[] {
+            ("CA", "CB"),
+            ("CB", "CG"),
+            ("CG", "CD1"),
+            ("CG", "CD2"),
+            ("CD1", "CE1"),
+            ("CD2", "CE2"),
+            ("CE1", "CZ"),
+            ("CE2", "CZ"),
+            ("CZ", "OH")
+                },
+
+                    ["TRP"] = new[] {
+            ("CA", "CB"),
+            ("CB", "CG"),
+            ("CG", "CD1"),
+            ("CG", "CD2"),
+            ("CD1", "NE1"),
+            ("NE1", "CE2"),
+            ("CE2", "CD2"),
+            ("CD2", "CE3"),
+            ("CE3", "CZ3"),
+            ("CZ3", "CH2"),
+            ("CH2", "CZ2"),
+            ("CZ2", "CE2")
+                }
+            };
         // Hojny, jeden wspolny prog dla wszystkich par metal-ligand (typowe
         // odleglosci koordynacyjne to ~1.8-2.6 A w zaleznosci od pary atomow;
         // to jest "podstawowa" walidacja, nie precyzyjna chemia koordynacyjna)
@@ -71,14 +233,7 @@ namespace PDBLibrary.Parsers
                     var residue = residues[i];
 
                     // 1) Wiazania wewnatrz residuum (wszystkie pary atomow)
-                    for (int a = 0; a < residue.Atoms.Count; a++)
-                    {
-                        for (int b = a + 1; b < residue.Atoms.Count; b++)
-                        {
-                            if (IsBonded(residue.Atoms[a], residue.Atoms[b]))
-                                bonds.Add(new Bonds(residue.Atoms[a], residue.Atoms[b]));
-                        }
-                    }
+                    DetectResidueBonds(residue, bonds);
 
                     // 2) Wiazanie z kolejnym residuum: peptydowe C(i)-N(i+1) dla bialek
                     //    LUB fosfodiestrowe O3'(i)-P(i+1) dla kwasow nukleinowych
@@ -117,6 +272,72 @@ namespace PDBLibrary.Parsers
             DetectMetalCoordinationBonds(protein, bonds);
 
             return bonds;
+        }
+        private static void DetectResidueBonds(
+    Residues residue,
+    List<Bonds> bonds)
+        {
+            // Standardowe aminokwasy
+            if (SideChainBonds.TryGetValue(
+                residue.Name, out var sideChain))
+            {
+                var atomsByName = residue.Atoms
+                    .GroupBy(a => a.Name.Trim(),
+                        StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(
+                        g => g.Key,
+                        g => g.First(),
+                        StringComparer.OrdinalIgnoreCase);
+
+                foreach (var (nameA, nameB) in
+                         BackboneBonds.Concat(sideChain))
+                {
+                    if (atomsByName.TryGetValue(nameA, out var a) &&
+                        atomsByName.TryGetValue(nameB, out var b))
+                    {
+                        bonds.Add(new Bonds(a, b));
+                    }
+                }
+
+                // Wodory – rozwiązanie przybliżone:
+                // przypisujemy najbliższy pasujący atom ciężki.
+                foreach (var hydrogen in residue.Atoms.Where(IsHydrogen))
+                {
+                    var parent = residue.Atoms
+                        .Where(a => !IsHydrogen(a))
+                        .Where(a => IsBonded(a, hydrogen))
+                        .OrderBy(a => Distance(a, hydrogen))
+                        .FirstOrDefault();
+
+                    if (parent != null)
+                        bonds.Add(new Bonds(parent, hydrogen));
+                }
+
+                return;
+            }
+
+            // Pozostałe reszty: ligandy, DNA, RNA itd.
+            // Zachowujemy dotychczasowy algorytm.
+            for (int a = 0; a < residue.Atoms.Count; a++)
+            {
+                for (int b = a + 1; b < residue.Atoms.Count; b++)
+                {
+                    if (IsBonded(residue.Atoms[a], residue.Atoms[b]))
+                    {
+                        bonds.Add(new Bonds(
+                            residue.Atoms[a],
+                            residue.Atoms[b]));
+                    }
+                }
+            }
+        }
+
+        private static bool IsHydrogen(Atoms atom)
+        {
+            return string.Equals(
+                atom.Element?.Trim(),
+                "H",
+                StringComparison.OrdinalIgnoreCase);
         }
 
         // Jony metali (ZN, NA, MG, CA jako pierwiastek, FE, itd.) tworza wiazania
@@ -206,8 +427,9 @@ namespace PDBLibrary.Parsers
         {
             var sulfurAtoms = protein.Chains
                 .SelectMany(c => c.Residues)
+                .Where(r => r.Name.Equals("CYS", StringComparison.OrdinalIgnoreCase))
                 .SelectMany(r => r.Atoms)
-                .Where(a => string.Equals(a.Element?.Trim(), "S", StringComparison.OrdinalIgnoreCase))
+                .Where(a => a.Name.Equals("SG", StringComparison.OrdinalIgnoreCase))
                 .ToList();
 
             for (int i = 0; i < sulfurAtoms.Count; i++)
@@ -219,7 +441,7 @@ namespace PDBLibrary.Parsers
 
                     // atomy siarki z tej samej reszty juz obsluzone przez petle
                     // wewnatrz-resztowa powyzej - pomijamy, zeby nie dodac duplikatu
-                    if (a.ChainId == b.ChainId && a.ResidueId == b.ResidueId)
+                    if (a.ChainId == b.ChainId && a.ResidueId == b.ResidueId && a.InsertionCode == b.InsertionCode)
                         continue;
 
                     if (IsBonded(a, b))

@@ -1,4 +1,5 @@
-﻿using PDBLibrary.Models;
+﻿using HelixToolkit.Wpf;
+using PDBLibrary.Models;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -122,7 +123,55 @@ namespace PDBViewer.Vizualization
 
             return group;
         }
+        public Model3DGroup BuildClashGeometryModel(IEnumerable<Atoms> clashingAtoms)
+        {
+            var group = new Model3DGroup();
 
+            var meshesByElement = new Dictionary<string, MeshGeometry3D>();
+
+            foreach (var atom in clashingAtoms.Distinct())
+            {
+                string element = NormalizeElement(atom.Element);
+
+                if (!meshesByElement.TryGetValue(element, out var mesh))
+                {
+                    mesh = new MeshGeometry3D();
+                    meshesByElement[element] = mesh;
+                }
+
+                double radius = RealisticAtomRadii.TryGetValue(element, out double realistic)
+                        ? realistic
+                        : DefaultRealisticAtomRadius;
+
+                AddAtomSphere(mesh, atom, radius, 16, 12);
+            }
+
+            foreach (var pair in meshesByElement)
+            {
+                Color color = CpkColors.TryGetValue(pair.Key, out var foundColor)
+                        ? foundColor
+                        : Colors.Magenta;
+
+                var material = MaterialHelper.CreateMaterial(color);
+
+                material.Freeze();
+
+                var mesh = pair.Value;
+
+                mesh.Freeze();
+
+                var model = new GeometryModel3D(mesh, material)
+                {
+                    BackMaterial = material
+                };
+
+                group.Children.Add(model);
+            }
+
+            group.Freeze();
+
+            return group;
+        }
         /// <summary>Materiał używany do podświetlania atomów w konflikcie sterycznym.</summary>
         private static Material CreateClashMaterial()
         {

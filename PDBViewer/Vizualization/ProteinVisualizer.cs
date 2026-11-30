@@ -273,11 +273,21 @@ namespace PDBViewer.Vizualization
                     }
                 }
 
-                var bondMaterial =
-                    MaterialHelper.CreateMaterial(
-                        Colors.LightGray);
+                var bondMaterial = new MaterialGroup();
+
+                bondMaterial.Children.Add(
+                    new DiffuseMaterial(
+                        new SolidColorBrush(
+                            Color.FromRgb(130, 130, 130))));
+
+                bondMaterial.Children.Add(
+                    new SpecularMaterial(
+                        new SolidColorBrush(
+                            Color.FromRgb(210, 210, 210)),
+                        35));
 
                 bondMaterial.Freeze();
+
                 bondMesh.Freeze();
 
                 var bondModel =

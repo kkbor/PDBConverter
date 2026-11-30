@@ -286,23 +286,43 @@
             </Expander>
 
             <h:HelixViewport3D x:Name="Viewport"
-                       ZoomExtentsWhenLoaded="True"
-                       ShowCoordinateSystem="True"
-                       ShowViewCube="True"
-                       IsPanEnabled="True"
-                       IsRotationEnabled="True"
-                       IsZoomEnabled="True"
-                       RotateGesture="LeftClick"
-                       PanGesture="RightClick"
-                       MouseMove="Viewport_MouseMove"
-                       MouseLeave="Viewport_MouseLeave"
-                       MouseLeftButtonUp="Viewport_MouseLeftButtonUp">
+                ZoomExtentsWhenLoaded="True"
+                ShowCoordinateSystem="True"
+                ShowViewCube="True"
+                IsPanEnabled="True"
+                IsRotationEnabled="True"
+                IsZoomEnabled="True"
+                Orthographic="False"
+                RotateGesture="LeftClick"
+                PanGesture="RightClick"
+                MouseMove="Viewport_MouseMove"
+                MouseLeave="Viewport_MouseLeave"
+                MouseLeftButtonUp="Viewport_MouseLeftButtonUp"
+                               CameraChanged="Viewport_CameraChanged">
+
 
                 <h:HelixViewport3D.DefaultCamera>
-                    <PerspectiveCamera Position="0,0,50" LookDirection="0,0,-1" UpDirection="0,1,0"/>
+                    <PerspectiveCamera Position="0,0,50" LookDirection="0,0,-50" UpDirection="0,1,0" FieldOfView="45"/>
                 </h:HelixViewport3D.DefaultCamera>
 
-                <h:SunLight/>
+             
+                <ModelVisual3D>
+                    <ModelVisual3D.Content>
+                        <Model3DGroup>
+
+                            <AmbientLight Color="#303030"/>
+
+                            <DirectionalLight
+                                Color="#FFFFFF"
+                                Direction="-1,-1,-2"/>
+
+                            <DirectionalLight
+                                Color="#606060"
+                                Direction="1,0,1"/>     
+
+                        </Model3DGroup>
+                    </ModelVisual3D.Content>
+                </ModelVisual3D>
 
                 <!-- Scalony, zamrozony (Freeze) model calego bialka - nigdy nie modyfikowany
                      po zbudowaniu, co jest kluczowe dla wydajnosci przy duzych strukturach. -->

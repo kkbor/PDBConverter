@@ -18,6 +18,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Media.Media3D;
 using System.Windows.Navigation;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 
 namespace PDBViewer
 {
@@ -28,7 +29,7 @@ namespace PDBViewer
     {
         private Protein? _protein;
         private readonly ProteinVisualizer _visualizer = new();
-
+        private List<Bonds> _wireframeBonds = new();
         // dane (nie modele!) potrzebne do zbudowania overlayu podswietlenia danej reszty
         private Dictionary<Residues, ResidueGeometryInfo> _residueInfo = new();
 
@@ -72,14 +73,29 @@ namespace PDBViewer
         // stylu, kolejna mutacja gdzie indziej), a znika dopiero wtedy, gdy
         // faktycznie przestaje wystepowac.
         private readonly HashSet<Residues> _mutatedResidues = new();
+        private readonly DispatcherTimer _depthUpdateTimer = new()
+        {
+            Interval = TimeSpan.FromMilliseconds(150)
+        };
 
+        private bool _isRenderingProtein;
         public MainWindow()
         {
             InitializeComponent();
+
             SequenceItemsControl.ItemsSource = _chainSequenceItems;
             ValidationIssuesList.ItemsSource = _validationIssues;
             ResidueSearchResultsList.ItemsSource = _residueSearchResults;
+
             PopulateMutateCombo();
+
+            _depthUpdateTimer.Tick += (_, _) =>
+            {
+                _depthUpdateTimer.Stop();
+                UpdateWireframeDepth();
+            };
+
+            Closed += (_, _) => _depthUpdateTimer.Stop();
         }
 
         private void PopulateMutateCombo()
@@ -228,22 +244,13 @@ namespace PDBViewer
             if (_protein != null)
                 RenderProtein();
         }
-
-        private void RenderProtein(bool resetCamera = false)
+        private void UpdateClashVisualization()
         {
-            Point3D? savedPosition = null;
-            Vector3D? savedLookDirection = null;
-            Vector3D? savedUpDirection = null;
-
-            if (!resetCamera &&
-                Viewport.Camera is ProjectionCamera camera)
+            if (_lastClashAtoms == null || _lastClashAtoms.Count == 0)
             {
-                savedPosition = camera.Position;
-                savedLookDirection = camera.LookDirection;
-                savedUpDirection = camera.UpDirection;
-            }
-            if (_protein == null)
+                ClashHighlightModelVisual.Content = null;
                 return;
+            }
 
             var style = StyleCombo.SelectedIndex switch
             {
@@ -254,46 +261,92 @@ namespace PDBViewer
                 _ => VisualizationStyle.BallAndStick
             };
 
-            VisualizationResult result = _visualizer.BuildWithMapping(_protein, style);
-
-            ProteinModelVisual.Content = result.Model; // scalony, zamrozony model
-            _residueInfo = result.ResidueInfo;
-
-            RebuildHitTestCaches();
-
-            HighlightModelVisual.Content = null;
-            _highlightedResidue = null;
-
-            // Czerwony overlay kolizji NIE jest tu juz bezwarunkowo czyszczony -
-            // ma zostac widoczny (do kolejnej mutacji albo recznej walidacji)
-            // takze wtedy, gdy geometria jest przebudowywana z innego powodu niz
-            // mutacja (np. zmiana stylu wizualizacji). _lastClashAtoms wskazuje
-            // te same obiekty Atoms co w _protein (mutacja ich nie podmienia -
-            // zostawia je po prostu w nowej, najlepszej znalezionej pozycji),
-            // wiec da sie je po prostu narysowac na nowo na swiezej geometrii.
             ClashHighlightModelVisual.Content =
-                _lastClashAtoms != null
-                    ? _visualizer.BuildClashHighlightModel(_lastClashAtoms)
-                    : null;
+                style == VisualizationStyle.Wireframe
+                    ? _visualizer.BuildClashGeometryModel(_lastClashAtoms)
+                    : _visualizer.BuildClashHighlightModel(_lastClashAtoms);
+        }
+        private void RenderProtein(bool resetCamera = false)
+        {
+            _depthUpdateTimer.Stop();
+            _isRenderingProtein = true;
 
-            // jesli jakas reszta byla zaznaczona, po przebudowie geometrii
-            // pokaz jej podswietlenie ponownie (ta sama instancja Residues przetrwala)
-            if (_selectedResidue != null && _residueInfo.TryGetValue(_selectedResidue, out var info))
-                HighlightModelVisual.Content = _visualizer.BuildHighlightModel(info);
+            try
+            {
+                Point3D? savedPosition = null;
+                Vector3D? savedLookDirection = null;
+                Vector3D? savedUpDirection = null;
 
-            if (resetCamera)
-            {
-                Viewport.ZoomExtents();
+                if (!resetCamera &&
+                    Viewport.Camera is ProjectionCamera camera)
+                {
+                    savedPosition = camera.Position;
+                    savedLookDirection = camera.LookDirection;
+                    savedUpDirection = camera.UpDirection;
+                }
+                if (_protein == null)
+                    return;
+
+                var style = StyleCombo.SelectedIndex switch
+                {
+                    0 => VisualizationStyle.BallAndStick,
+                    1 => VisualizationStyle.Wireframe,
+                    2 => VisualizationStyle.Atoms,
+                    3 => VisualizationStyle.Cartoon,
+                    _ => VisualizationStyle.BallAndStick
+                };
+
+                VisualizationResult result = _visualizer.BuildWithMapping(_protein, style);
+
+                ProteinModelVisual.Content = result.Model; // scalony, zamrozony model
+                _residueInfo = result.ResidueInfo;
+
+                RebuildHitTestCaches();
+
+                HighlightModelVisual.Content = null;
+                _highlightedResidue = null;
+                _wireframeBonds = style == VisualizationStyle.Wireframe
+                    ? BondDetector.DetectBonds(_protein)
+                    : new List<Bonds>();
+
+                // Czerwony overlay kolizji NIE jest tu juz bezwarunkowo czyszczony -
+                // ma zostac widoczny (do kolejnej mutacji albo recznej walidacji)
+                // takze wtedy, gdy geometria jest przebudowywana z innego powodu niz
+                // mutacja (np. zmiana stylu wizualizacji). _lastClashAtoms wskazuje
+                // te same obiekty Atoms co w _protein (mutacja ich nie podmienia -
+                // zostawia je po prostu w nowej, najlepszej znalezionej pozycji),
+                // wiec da sie je po prostu narysowac na nowo na swiezej geometrii.
+                UpdateClashVisualization();
+
+                // jesli jakas reszta byla zaznaczona, po przebudowie geometrii
+                // pokaz jej podswietlenie ponownie (ta sama instancja Residues przetrwala)
+                if (_selectedResidue != null && _residueInfo.TryGetValue(_selectedResidue, out var info))
+                    HighlightModelVisual.Content = _visualizer.BuildHighlightModel(info);
+
+                if (resetCamera)
+                {
+                    Viewport.ZoomExtents();
+                }
+                else if (Viewport.Camera is ProjectionCamera currentCamera &&
+                         savedPosition.HasValue &&
+                         savedLookDirection.HasValue &&
+                         savedUpDirection.HasValue)
+                {
+                    currentCamera.Position = savedPosition.Value;
+                    currentCamera.LookDirection = savedLookDirection.Value;
+                    currentCamera.UpDirection = savedUpDirection.Value;
+                }
+                if (style == VisualizationStyle.Wireframe)
+                {
+                    UpdateWireframeDepth();
+                }
+
             }
-            else if (Viewport.Camera is ProjectionCamera currentCamera &&
-                     savedPosition.HasValue &&
-                     savedLookDirection.HasValue &&
-                     savedUpDirection.HasValue)
+            finally
             {
-                currentCamera.Position = savedPosition.Value;
-                currentCamera.LookDirection = savedLookDirection.Value;
-                currentCamera.UpDirection = savedUpDirection.Value;
+                _isRenderingProtein = false;
             }
+
         }
 
         // Plaska lista atomow + atom->reszta, uzywane przy klikaniu/najezdzaniu na model 3D
@@ -804,7 +857,21 @@ namespace PDBViewer
 
             camera.LookDirection = target - camera.Position;
         }
+        private void UpdateWireframeDepth()
+        {
+            if (_protein == null ||
+                StyleCombo.SelectedIndex != 1 ||
+                Viewport.Camera is not ProjectionCamera camera)
+            {
+                return;
+            }
 
+            ProteinModelVisual.Content =
+                _visualizer.BuildDepthCueingModel(
+                    _wireframeBonds,
+                    camera,
+                    _allAtomsCache.Count);
+        }
         private void MutateButton_Click(object sender, RoutedEventArgs e)
         {
             if (_protein == null || _selectedResidue == null || _selectedItem == null)
@@ -974,9 +1041,7 @@ namespace PDBViewer
                 .Distinct()
                 .ToList();
 
-            ClashHighlightModelVisual.Content = _lastClashAtoms.Count > 0
-                ? _visualizer.BuildClashHighlightModel(_lastClashAtoms)
-                : null;
+            UpdateClashVisualization();
 
             ValidationExpander.IsExpanded = allIssues.Count > 0;
         }
@@ -999,6 +1064,16 @@ namespace PDBViewer
             int rh2 = issue.ResidueB != null ? System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(issue.ResidueB) : 0;
 
             return $"R:{rh1}:{rh2}:{issue.Message}";
+        }
+        private void Viewport_CameraChanged(object sender, RoutedEventArgs e)
+        {
+            if (_isRenderingProtein || _protein == null || StyleCombo?.SelectedIndex != 1)
+            {
+                return;
+            }
+
+            _depthUpdateTimer.Stop();
+            _depthUpdateTimer.Start();
         }
     }
 }
